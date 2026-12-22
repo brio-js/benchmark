@@ -26,7 +26,7 @@ interface Preferences {
 }
 
 const PREFS_KEY = "brio-bench/preferences";
-const REPO = "https://github.com/glgreg/brio-js";
+const REPO = "https://github.com/brio-js/benchmark";
 const app = document.getElementById("app")!;
 let device: DeviceInfo | null = null;
 let comparison: BenchmarkReport | null = null;
@@ -76,7 +76,7 @@ function footer(): HTMLElement {
         "footer.footer",
         h(
             "div.wrap",
-            h("span", `BrioJS ${__ENGINE_VERSION__} · ${__ENGINE_COMMIT__.slice(0, 7)} · built ${__BUILT_AT__.slice(0, 10)}`),
+            h("span", `BrioJS ${__ENGINE_VERSION__} · site ${__SITE_COMMIT__} · built ${__BUILT_AT__.slice(0, 10)}`),
             h("a", { href: REPO, target: "_blank", rel: "noopener" }, "Source on GitHub"),
         ),
     );

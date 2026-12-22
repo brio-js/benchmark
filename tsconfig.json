@@ -15,12 +15,7 @@
         "noUnusedParameters": true,
         "types": [
             "vite/client"
-        ],
-        "paths": {
-            "@brio-js/core": [
-                "./node_modules/.brio-types/index.d.ts"
-            ]
-        }
+        ]
     },
     "include": [
         "src/**/*.ts"

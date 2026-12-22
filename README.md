@@ -3,20 +3,20 @@
 A website that measures BrioJS in the browser with real game scenes built from openly licensed assets, and exports
 every result as JSON. Deployed at <https://bm.briojs.gregorium.com>.
 
-It complements [`benchmarks/run.mjs`](../README.md): that suite runs synthetic scenes headless in CI to catch
+It complements [`benchmarks/run.mjs`](https://github.com/brio-js/brio-js/tree/main/benchmarks) in the engine repository: that suite runs synthetic scenes headless in CI to catch
 regressions; this site runs complete scenes on the player's own machine and GPU, the way a game runs, and reports
 frame rate, frame times and pacing the way game benchmarks and frame-time tools do.
 
 ## Running it
 
 ```bash
-cd benchmarks/site && bun install && bun run dev
+bun install && bun run dev
 ```
 
-Open <http://localhost:5180>. `bun run build` type-checks the site against the engine's declarations (generated
-from `../../src` by `scripts/engine-types.mjs`) and builds `dist/`. The site bundles the engine straight from
-`../../src`, so it always measures the commit it was built from; the commit is shown in the footer and stored in
-every report.
+Open <http://localhost:5180>. `bun run build` type-checks the site and builds `dist/`. The site measures the version of
+`@brio-js/core` pinned in `package.json`; the version is shown in the footer and stored in every report. To measure a
+local engine build, run `npm pack` in a checkout of [`brio-js`](https://github.com/brio-js/brio-js) and then
+`bun add --no-save <path to the .tgz>` here.
 
 Development aids:
 
@@ -83,7 +83,7 @@ A run downloads as one file, `brio-bench-<engine version>-<mode>-<date>.json`, s
 
 | Field                     | Content                                                                                       |
 | ------------------------- | --------------------------------------------------------------------------------------------- |
-| `engine`                  | BrioJS version, commit, branch and build time of the site                                     |
+| `engine`                  | BrioJS version; commit, branch and build time of the site                                    |
 | `device`                  | Browser, platform, CPU threads, memory class, GPU vendor and renderer, display size, pixel ratio and refresh rate, WebGL2 and GPU timer support |
 | `settings`                | Pacing mode, rendered resolution, pixel ratio                                                 |
 | `score`                   | Geometric mean of the average FPS of the completed scenarios                                  |
@@ -123,6 +123,10 @@ All assets allow free use, public display included. Each folder in `public/asset
 
 ## Deployment
 
-Vercel project with root directory `benchmarks/site` (it reads the engine from `../../src`, so files outside the
-root directory must stay available to the build, the Vercel default). `vercel.json` sets Vite, `bun install` and
-`bun run build`.
+Vercel builds every push: `main` is production, every other branch gets a preview. Production uses the pinned engine
+version; previews use the `next` version of the engine when it is newer (`scripts/preview-engine.mjs`). A new engine
+release arrives as a Dependabot pull request that raises the pinned version.
+
+## License
+
+The code is under the [MIT license](./LICENSE.txt). The assets keep their own licenses, listed above.
