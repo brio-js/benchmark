@@ -72,7 +72,7 @@ export function createReport(device: DeviceInfo, settings: RunSettings, results:
             id: crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
             createdAt,
             label: `${device.gpuRenderer || device.platform} · ${device.browser}`,
-            engine: { name: "BrioJS", version: __ENGINE_VERSION__, commit: __ENGINE_COMMIT__, branch: __ENGINE_BRANCH__, builtAt: __BUILT_AT__ },
+            engine: { name: "BrioJS", version: __ENGINE_VERSION__, commit: __SITE_COMMIT__, branch: __SITE_BRANCH__, builtAt: __BUILT_AT__ },
             device,
             settings,
             score: suiteScore(results),

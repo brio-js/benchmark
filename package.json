@@ -1,18 +1,26 @@
 {
-    "name": "brio-benchmark-site",
+    "name": "brio-benchmark",
     "private": true,
     "version": "1.0.0",
     "type": "module",
     "description": "BrioJS benchmark website: real-asset scenes measured in the browser, results exported as JSON.",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/brio-js/benchmark.git"
+    },
+    "license": "MIT",
     "scripts": {
         "dev": "vite",
-        "build": "node scripts/engine-types.mjs && tsc --noEmit && vite build",
-        "typecheck": "node scripts/engine-types.mjs && tsc --noEmit",
+        "build": "tsc --noEmit && vite build",
+        "typecheck": "tsc --noEmit",
         "preview": "vite preview",
         "shots": "node scripts/capture.mjs"
     },
     "devDependencies": {
         "typescript": "~5.9.3",
         "vite": "^8.3.6"
+    },
+    "dependencies": {
+        "@brio-js/core": "0.4.0"
     }
 }
