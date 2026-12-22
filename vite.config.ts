@@ -3,35 +3,34 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-// The benchmark runs the engine of this repository, bundled from ../../src (not a published version), so a result
-// always names the exact engine it measured: the package version and the commit are compiled into the page.
-const repo = resolve(__dirname, "../..");
-const version = JSON.parse(readFileSync(resolve(repo, "package.json"), "utf8")).version as string;
-function commit(): string {
-    if (process.env.VERCEL_GIT_COMMIT_SHA) return process.env.VERCEL_GIT_COMMIT_SHA.slice(0, 7);
+// A result names the engine it measured by its npm version, read from the installed package. The commit and branch
+// compiled into the page are those of this site.
+const manifest: unknown = JSON.parse(
+    readFileSync(resolve(__dirname, "node_modules/@brio-js/core/package.json"), "utf8"),
+);
+const version: unknown =
+    typeof manifest === "object" && manifest !== null ? Reflect.get(manifest, "version") : undefined;
+if (typeof version !== "string") throw new Error("the installed @brio-js/core has no version");
+
+function git(command: string): string {
     try {
-        return execSync("git rev-parse --short HEAD", { cwd: repo }).toString().trim();
-    } catch {
-        return "unknown";
-    }
-}
-function branch(): string {
-    if (process.env.VERCEL_GIT_COMMIT_REF) return process.env.VERCEL_GIT_COMMIT_REF;
-    try {
-        return execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo }).toString().trim();
+        return execSync(`git rev-parse ${command}`, { cwd: __dirname }).toString().trim();
     } catch {
         return "unknown";
     }
 }
 
 export default defineConfig({
-    resolve: { alias: { "@brio-js/core": resolve(repo, "src/index.ts") } },
     define: {
         __ENGINE_VERSION__: JSON.stringify(version),
-        __ENGINE_COMMIT__: JSON.stringify(commit()),
-        __ENGINE_BRANCH__: JSON.stringify(branch()),
+        __SITE_COMMIT__: JSON.stringify(
+            process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? git("--short HEAD"),
+        ),
+        __SITE_BRANCH__: JSON.stringify(
+            process.env.VERCEL_GIT_COMMIT_REF ?? git("--abbrev-ref HEAD"),
+        ),
         __BUILT_AT__: JSON.stringify(new Date().toISOString()),
     },
     build: { target: "es2022", assetsInlineLimit: 0 },
-    server: { port: 5180, fs: { allow: [repo] } },
+    server: { port: 5180 },
 });

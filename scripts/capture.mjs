@@ -1,18 +1,13 @@
 // Screenshots of scenario frames through the preview mode, for visual checks and for the posters.
 //   node scripts/capture.mjs <base url> <out dir> <scenario>@<seconds>[,...] [--w=1280 --h=720 --gpu --clean --poster]
 // --poster writes <scenario>.jpg (the cards' posters: node scripts/capture.mjs <url> public/posters ... --clean --poster).
-// Uses the Playwright of the repository root (or any installed `playwright`).
+// Needs an installed `playwright` (npm install --no-save playwright, or a global one found through NODE_PATH).
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-let playwright;
-try {
-    playwright = require("playwright");
-} catch {
-    playwright = require(resolve(import.meta.dirname, "../../../node_modules/playwright"));
-}
+const playwright = require("playwright");
 const args = process.argv.slice(2);
 const flags = Object.fromEntries(args.filter((a) => a.startsWith("--")).map((a) => a.slice(2).split("=")).map(([k, v]) => [k, v ?? true]));
 const [base, out, list] = args.filter((a) => !a.startsWith("--"));

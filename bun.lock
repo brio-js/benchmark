@@ -4,6 +4,9 @@
   "workspaces": {
     "": {
       "name": "brio-benchmark-site",
+      "dependencies": {
+        "@brio-js/core": "0.4.0",
+      },
       "devDependencies": {
         "typescript": "~5.9.3",
         "vite": "^8.3.6",
@@ -11,6 +14,8 @@
     },
   },
   "packages": {
+    "@brio-js/core": ["@brio-js/core@0.4.0", "", {}, "sha512-0qjc+2Mq4R9k6eYUyxhNAmyw7DOKmsZME7Z8C/E5vUi/jCp+FInCu+e54cUlOZ9FbtI/AYl2zhjhpNZsupfu2w=="],
+
     "@oxc-project/types": ["@oxc-project/types@0.163.0", "", {}, "sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w=="],
 
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.5.1", "", { "os": "android", "cpu": "arm" }, "sha512-ZGJ1GJMeVhFHiNbnHbct7YzanG2lBXfP1hiKVck278QOe2jQhPttXQ+euA1UbwrR9QgL057bMzJZVICpFnbXAQ=="],
