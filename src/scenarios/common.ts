@@ -5,10 +5,11 @@ import {
     BrioMesh,
     BrioModel,
     BrioObject3D,
-    BrioShader,
+    type BrioShader,
     type BrioCamera3D,
     type CSSColor,
 } from "@brio-js/core";
+import { SKY_FRAGMENT, hookShader } from "./shaders";
 import type { ScenarioSettings } from "./types";
 
 export interface Vec3 {
@@ -30,7 +31,7 @@ export function createGame(settings: ScenarioSettings, maxEntities: number, seed
         maxEntities,
         pauseWhenHidden: false,
         seed,
-        renderBackend: "webgl2",
+        renderBackend: settings.backend,
     });
 }
 
@@ -181,49 +182,6 @@ export class CameraPath {
 }
 
 // ------------------------------------------------------------------------------------------------ sky
-/** A sky dome shader: vertical gradient, sun disc and glow, and slow procedural clouds (fbm). */
-export const SKY_SHADER = `
-uniform vec3 uTop;
-uniform vec3 uHorizon;
-uniform vec3 uGround;
-uniform vec3 uSunColor;
-uniform vec3 uSunDir;
-uniform float uClouds;
-// The dome sits at a fixed distance, so linear fog blends it by a constant amount: the hook pre-compensates it
-uniform vec3 uSkyFogColor;
-uniform float uSkyFogAmount;
-
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
-    return v;
-}
-
-void surface(inout BrioSurface s) {
-    vec3 dir = normalize(s.worldPosition - CAMERA_POSITION);
-    float h = dir.y;
-    vec3 color = h > 0.0 ? mix(uHorizon, uTop, pow(clamp(h * 1.6, 0.0, 1.0), 0.6)) : mix(uHorizon, uGround, clamp(-h * 4.0, 0.0, 1.0));
-    vec3 sunDir = normalize(uSunDir);
-    float sun = max(dot(dir, sunDir), 0.0);
-    color += uSunColor * (pow(sun, 900.0) * 6.0 + pow(sun, 12.0) * 0.35 + pow(sun, 3.0) * 0.12);
-    if (uClouds > 0.0 && h > 0.0) {
-        vec2 uv = dir.xz / (h + 0.12) * 1.4 + vec2(TIME * 0.012, TIME * 0.004);
-        float c = smoothstep(0.48, 0.85, fbm(uv));
-        vec3 cloudColor = mix(uHorizon * 1.08, vec3(1.0), 0.35) + uSunColor * pow(sun, 4.0) * 0.6;
-        color = mix(color, cloudColor, c * uClouds * smoothstep(0.0, 0.25, h));
-    }
-    s.baseColor = max((color - uSkyFogColor * uSkyFogAmount) / max(1.0 - uSkyFogAmount, 0.05), vec3(0.0));
-}
-`;
-
 export interface SkyColors {
     top: CSSColor;
     horizon: CSSColor;
@@ -238,7 +196,7 @@ export interface SkyColors {
 export function skyAssets(prefix: string, colors: SkyColors): (BrioMesh | BrioShader | BrioMaterial)[] {
     return [
         BrioMesh.createSphere(`${prefix}_mesh_sky`, 1, 32),
-        new BrioShader(`${prefix}_shd_sky`, { fragment: SKY_SHADER }),
+        hookShader(`${prefix}_shd_sky`, SKY_FRAGMENT),
         new BrioMaterial(`${prefix}_mat_sky`, {
             shading: "unlit",
             doubleSided: true,
@@ -334,42 +292,6 @@ export function emitterParticleMesh(name: string, emitters: readonly Vec3[], per
     }
     return new BrioMesh(name, positions, normals, uvs, indices);
 }
-
-/**
- * Vertex hook shared by GPU particle shaders: `particle(seed, random, life)` is provided by each effect and returns the
- * world position, the size and writes the life in [0, 1]. The quad faces the camera.
- */
-export const GPU_PARTICLE_VERTEX = (body: string): string => `
-uniform float uSize;
-${body}
-void vertex(inout vec3 position, inout vec3 normal) {
-    vec2 corner = normal.xy;
-    float rnd = normal.z;
-    float life;
-    float size;
-    vec3 center = particle(position, rnd, life, size);
-    vec3 toCamera = normalize(CAMERA_POSITION - center);
-    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), toCamera));
-    vec3 up = cross(toCamera, right);
-    position = center + (right * corner.x + up * corner.y) * size * uSize;
-    // Life packed as a direction for the fragment hook (normalized there): x / y = life
-    normal = vec3(life, 1.0, rnd);
-}
-`;
-
-/**
- * CPU billboard particles: a pool of quad objects whose orientation comes from two camera vectors shared by every
- * particle of a material (uniforms updated once per frame). Positions, sizes and fades are simulated in JavaScript, the
- * way small engines and most hand-written effects do it: one draw call per particle.
- */
-export const BILLBOARD_VERTEX = `
-uniform vec3 uCamRight;
-uniform vec3 uCamUp;
-void vertex(inout vec3 position, inout vec3 normal) {
-    position = uCamRight * position.x + uCamUp * position.y;
-    normal = normalize(cross(uCamRight, uCamUp));
-}
-`;
 
 /** A unit quad in the XY plane, used by billboards. */
 export function quadMesh(name: string): BrioMesh {

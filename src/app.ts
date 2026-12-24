@@ -1,5 +1,6 @@
 // Brio Bench: the site. Home (scenarios, settings, history), the run view (full-screen scene with a live HUD) and
 // the results (score, per-scenario metrics, charts, segments, device, JSON export and comparison).
+import { BACKENDS, BACKEND_COLORS, BACKEND_NAMES, GPU_BACKENDS, baselineBackend, detectBackends, isBackendId, type BackendId, type BackendSupport } from "./runner/backends";
 import { collectDevice, type DeviceInfo } from "./runner/device";
 import { runScenario, type LoopMode, type RunProgress, type ScenarioResult } from "./runner/runner";
 import { SCENARIOS } from "./scenarios";
@@ -12,17 +13,27 @@ import {
     parseReport,
     removeFromHistory,
     saveToHistory,
+    scoreOf,
     type BenchmarkReport,
+    type RunFailure,
     type RunSettings,
 } from "./report";
 import { frameTimeChart, histogram, sparkline } from "./ui/charts";
 import { fmt, h } from "./ui/dom";
 
 type Resolution = "720p" | "1080p" | "native";
+/** What a run measures: every scenario on every backend, with one pacing mode and resolution. */
+interface RunRequest {
+    mode: LoopMode;
+    resolution: Resolution;
+    backends: BackendId[];
+}
 interface Preferences {
     mode: LoopMode;
     resolution: Resolution;
     selected: string[];
+    /** Backends to measure; `null` for the one the engine picks on this device. */
+    backends: BackendId[] | null;
 }
 
 const PREFS_KEY = "brio-bench/preferences";
@@ -32,7 +43,7 @@ let device: DeviceInfo | null = null;
 let comparison: BenchmarkReport | null = null;
 
 function loadPreferences(): Preferences {
-    const fallback: Preferences = { mode: "vsync", resolution: "720p", selected: SCENARIOS.map((s) => s.id) };
+    const fallback: Preferences = { mode: "vsync", resolution: "720p", selected: SCENARIOS.map((s) => s.id), backends: null };
     try {
         const saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "null") as Partial<Preferences> | null;
         if (!saved) return fallback;
@@ -40,6 +51,7 @@ function loadPreferences(): Preferences {
             mode: saved.mode === "unlocked" ? "unlocked" : "vsync",
             resolution: saved.resolution === "1080p" || saved.resolution === "native" ? saved.resolution : "720p",
             selected: Array.isArray(saved.selected) ? saved.selected.filter((id) => SCENARIOS.some((s) => s.id === id)) : fallback.selected,
+            backends: Array.isArray(saved.backends) && saved.backends.some(isBackendId) ? BACKENDS.filter((b) => saved.backends?.includes(b)) : null,
         };
     } catch {
         return fallback;
@@ -59,7 +71,21 @@ function resolutionSize(resolution: Resolution): { width: number; height: number
     return { width: 1280, height: 720, label: "1280 × 720" };
 }
 
-const totalSeconds = (defs: ScenarioDefinition[]): number => defs.reduce((sum, d) => sum + d.duration + d.warmup + 4, 0);
+const resolutionOf = (settings: RunSettings): Resolution => (settings.width === 1280 && settings.height === 720 ? "720p" : settings.width === 1920 && settings.height === 1080 ? "1080p" : "native");
+
+/** The chosen backends that can run a scenario. */
+const backendsFor = (def: ScenarioDefinition, chosen: readonly BackendId[]): BackendId[] => chosen.filter((b) => (def.backends ?? GPU_BACKENDS).includes(b));
+const totalSeconds = (defs: ScenarioDefinition[], chosen: readonly BackendId[]): number => defs.reduce((sum, d) => sum + (d.duration + d.warmup + 4) * backendsFor(d, chosen).length, 0);
+const modeName = (mode: LoopMode): string => (mode === "vsync" ? "Display-synced" : "Unlocked");
+const backendNames = (backends: readonly BackendId[]): string => backends.map((b) => BACKEND_NAMES[b]).join(" vs ");
+const chip = (backend: BackendId): HTMLElement => h("span.chip", { style: { "--chip": BACKEND_COLORS[backend] } }, BACKEND_NAMES[backend]);
+
+/** The chosen backends that start on this device, or the first of the cascade when none was chosen. */
+function chosenBackends(support: BackendSupport[]): BackendId[] {
+    const available = support.filter((s) => s.available).map((s) => s.id);
+    const chosen = available.filter((id) => prefs.backends?.includes(id));
+    return chosen.length ? chosen : available.slice(0, 1);
+}
 const minutes = (seconds: number): string => (seconds < 90 ? `${Math.round(seconds)} s` : `≈${Math.round(seconds / 60)} min`);
 
 // ------------------------------------------------------------------------------------------------ shared chrome
@@ -100,6 +126,33 @@ function segmented<T extends string>(name: string, options: [T, string, string][
     return group;
 }
 
+/** Toggles of the render backends: one measures it alone, several compare them. */
+function backendPicker(onChange: (backends: BackendId[]) => void): HTMLElement {
+    const group = h("div.segmented", { role: "group", "aria-label": "Render backends" }, h("button", { type: "button", disabled: true }, "Checking…"));
+    void detectBackends().then((support) => {
+        let chosen = chosenBackends(support);
+        const buttons = support.map((s) => {
+            const on = chosen.includes(s.id);
+            const hint = s.available ? `Measure with ${BACKEND_NAMES[s.id]}${s.id === "canvas2d" ? ": the software renderer, only for the 2D scene" : ""}` : s.reason;
+            const button = h("button", { type: "button", disabled: !s.available, title: hint, "aria-pressed": String(on), class: on ? "on" : "" }, BACKEND_NAMES[s.id]);
+            button.addEventListener("click", () => {
+                const next = chosen.includes(s.id) ? chosen.filter((id) => id !== s.id) : BACKENDS.filter((id) => id === s.id || chosen.includes(id));
+                if (!next.length) return;
+                chosen = next;
+                button.classList.toggle("on", chosen.includes(s.id));
+                button.setAttribute("aria-pressed", String(chosen.includes(s.id)));
+                prefs.backends = chosen;
+                savePreferences();
+                onChange(chosen);
+            });
+            return button;
+        });
+        group.replaceChildren(...buttons);
+        onChange(chosen);
+    });
+    return group;
+}
+
 function toast(message: string): void {
     const el = h("div.toast", message);
     document.body.append(el);
@@ -130,15 +183,18 @@ function renderHome(): void {
     window.scrollTo(0, 0);
     const selected = (): ScenarioDefinition[] => SCENARIOS.filter((s) => prefs.selected.includes(s.id));
     const runButton = h("button.primary.big", { type: "button" });
+    let backends: BackendId[] = [];
+    const request = (): RunRequest => ({ mode: prefs.mode, resolution: prefs.resolution, backends });
     const updateRunButton = (): void => {
         const defs = selected();
-        runButton.disabled = defs.length === 0;
+        const seconds = totalSeconds(defs, backends);
+        runButton.disabled = seconds === 0;
         runButton.replaceChildren(
             defs.length === SCENARIOS.length ? "Run the full suite" : defs.length ? `Run ${defs.length} scenario${defs.length > 1 ? "s" : ""}` : "Select a scenario",
-            h("small", defs.length ? minutes(totalSeconds(defs)) : ""),
+            h("small", seconds ? `${backendNames(backends)} · ${minutes(seconds)}` : defs.length && backends.length ? `${backendNames(backends)} runs only 2D scenes` : ""),
         );
     };
-    runButton.addEventListener("click", () => void runSuite(selected()));
+    runButton.addEventListener("click", () => void runSuite(selected(), request()));
     updateRunButton();
 
     const hero = h(
@@ -182,9 +238,17 @@ function renderHome(): void {
                             (v) => ((prefs.resolution = v), savePreferences()),
                         ),
                     ),
+                    h(
+                        "div.control",
+                        h("span", "Render backends"),
+                        backendPicker((chosen) => {
+                            backends = chosen;
+                            updateRunButton();
+                        }),
+                    ),
                 ),
                 h("div.cta", runButton, h("a.ghost", { href: "#scenarios" }, "Choose scenarios")),
-                h("p.note", "Keep this tab visible and plugged in while it runs. Press Esc to stop."),
+                h("p.note", "Choose one backend to measure it alone, or several to compare them on the same scenes. Keep this tab visible and plugged in while it runs. Press Esc to stop."),
             ),
             h("div.hero-art", h("img", { src: SCENARIOS[0].poster, alt: "The Hearthvale village scene at golden hour" }), h("span.hero-caption", "Hearthvale · the complete game scene")),
         ),
@@ -205,7 +269,7 @@ function renderHome(): void {
                 h(
                     "div.card-actions",
                     h("label.include", toggle, h("span", "In the suite")),
-                    h("button.secondary", { type: "button", onclick: () => void runSuite([def]) }, "Run only this"),
+                    h("button.secondary", { type: "button", onclick: () => (backendsFor(def, backends).length ? void runSuite([def], request()) : toast(`${def.title} does not run on ${backendNames(backends)}.`)) }, "Run only this"),
                 ),
             ),
         );
@@ -226,11 +290,11 @@ function renderHome(): void {
               history.map((report) =>
                   h(
                       "div.history-row",
-                      h("span.history-score", report.score ? fmt.fps(report.score) : "–", h("small", "score")),
+                      h("span.history-score", fmt.fps(bestScore(report)?.score), h("small", "score")),
                       h(
                           "span.history-meta",
                           h("b", new Date(report.createdAt).toLocaleString()),
-                          h("span", `${report.settings.mode === "vsync" ? "Display-synced" : "Unlocked"} · ${report.settings.resolution} · ${report.summary.length} scenario(s) · BrioJS ${report.engine.version}`),
+                          h("span", `${backendNames(report.settings.backends)} · ${modeName(report.settings.mode)} · ${report.settings.resolution} · ${new Set(report.summary.map((s) => s.id)).size} scenario(s) · BrioJS ${report.engine.version}`),
                           h("span.muted", report.label),
                       ),
                       h("button.secondary", { type: "button", onclick: () => renderResults(report) }, "Open"),
@@ -291,9 +355,10 @@ function methodology(): HTMLElement {
         ["Same frames everywhere", "The benchmark owns the loop: each frame advances the scene by exactly 1/60 s, camera paths and effects are functions of time and every random number is seeded. A slow machine renders the same frames as a fast one, just slower."],
         ["Warm-up excluded", "Each scene renders 2 to 3 seconds before measuring, so shader compilation and buffer uploads are reported separately (first frame, slowest warm-up frame, build time) instead of polluting the averages."],
         ["Two pacing modes", "Display-synced measures the interval between displayed frames, as players feel it: pacing, stutters and hitches. Unlocked renders back to back and waits for the GPU after each frame: the real cost of a frame, above the refresh rate. Compare runs of the same mode."],
+        ["Render backends", "WebGPU, WebGL2 and Canvas2D draw the same frames of the same scenes. Pick one to measure it alone or several to compare them: each scene then runs on every backend in a row, in alternating order so heat does not favour one. Canvas2D is the software renderer and runs only the 2D scene. A run never falls back silently: a scene that cannot start on a backend is listed as not run."],
         ["What is reported", "Average FPS (frames / wall time), median, peak, minimum, 1% and 0.1% lows (the slowest 1% and 0.1% of frames), the frame time distribution (p1 to p99.9, standard deviation), pacing (frame-to-frame jitter, stutters against the local average, hitches over 50 ms, share of frames near the median), CPU time split into update and render, GPU time where the browser exposes a timer, draw calls, triangles, objects drawn and culled, heap memory and load times."],
         ["Segments", "Every scene is split into named parts measured on their own. The lighting, particle and sprite scenes replay the same camera loop while the load grows, so the cost of each feature is the difference between two parts."],
-        ["JSON for everything", "A run downloads as one JSON file (schema brio-bench/1) with the device, settings, engine commit, every summary above and the raw per-frame series. Load it here to view or compare, or process it with any tool."],
+        ["JSON for everything", "A run downloads as one JSON file (schema brio-bench/2) with the device, settings, engine commit, every summary above and the raw per-frame series. Load it here to view or compare, or process it with any tool."],
         ["Private by design", "Nothing is uploaded. Results stay in this browser until you download them; the device details are what the browser itself reports (GPU name, threads, display), and only end up where you send the file."],
         ["Other engines", "The scenes use public KayKit and Kenney packs that also ship for Godot and Unity. Each scene lists its workload (objects, lights, particles, shaders, camera path) so it can be rebuilt elsewhere; the README in the repository describes them in full."],
     ];
@@ -304,10 +369,16 @@ function methodology(): HTMLElement {
 }
 
 // ------------------------------------------------------------------------------------------------ running
-async function runSuite(defs: ScenarioDefinition[]): Promise<void> {
-    if (!defs.length) return;
-    const size = resolutionSize(prefs.resolution);
-    const settings: RunSettings = { mode: prefs.mode, width: size.width, height: size.height, pixelRatio: 1, resolution: size.label };
+/** Runs every scenario on every backend and shows the report, which is also returned (`null` when nothing ran). */
+async function runSuite(defs: ScenarioDefinition[], request: RunRequest): Promise<BenchmarkReport | null> {
+    const size = resolutionSize(request.resolution);
+    // The backends of a scenario run one after the other, in turn first, so a warming device does not favour one
+    const jobs = defs.flatMap((def, i) => {
+        const backends = backendsFor(def, request.backends);
+        return (i % 2 ? backends.reverse() : backends).map((backend) => ({ def, backend }));
+    });
+    if (!jobs.length) return null;
+    const settings: RunSettings = { mode: request.mode, backends: request.backends, width: size.width, height: size.height, pixelRatio: 1, resolution: size.label };
     document.body.className = "running";
     const controller = new AbortController();
     const stage = h("div.stage");
@@ -354,21 +425,21 @@ async function runSuite(defs: ScenarioDefinition[]): Promise<void> {
         device = await collectDevice();
     }
     const results: ScenarioResult[] = [];
-    let failure: string | null = null;
-    for (let i = 0; i < defs.length && !controller.signal.aborted; i++) {
-        const def = defs[i];
+    const failures: RunFailure[] = [];
+    for (let i = 0; i < jobs.length && !controller.signal.aborted; i++) {
+        const { def, backend } = jobs[i];
         view.style.setProperty("--accent", def.accent);
-        counter.textContent = `Scene ${i + 1} of ${defs.length}`;
+        counter.replaceChildren(`Run ${i + 1} of ${jobs.length}`, chip(backend));
         title.textContent = def.title;
         segment.textContent = "Loading";
         loader.style.backgroundImage = `url(${def.poster})`;
-        loader.querySelector("p")!.textContent = `Loading ${def.title}`;
+        loader.querySelector("p")!.textContent = `Loading ${def.title} on ${BACKEND_NAMES[backend]}`;
         loader.classList.remove("hidden");
         let shown = false;
         try {
             const result = await runScenario(def, {
                 mode: settings.mode,
-                settings: { width: size.width, height: size.height, pixelRatio: 1, container: stage },
+                settings: { width: size.width, height: size.height, pixelRatio: 1, container: stage, backend },
                 signal: controller.signal,
                 onProgress: (p: RunProgress) => {
                     if (!shown && p.phase !== "loading") {
@@ -386,25 +457,29 @@ async function runSuite(defs: ScenarioDefinition[]): Promise<void> {
             results.push(result);
         } catch (error) {
             console.error(error);
-            failure = `${def.title} could not run: ${(error as Error).message}`;
+            // The other scenarios and backends still run
+            failures.push({ id: def.id, title: def.title, backend, message: error instanceof Error ? error.message : String(error) });
             stage.replaceChildren();
-            break;
         }
     }
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("resize", fit);
     document.removeEventListener("visibilitychange", onHide);
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
-    if (failure) toast(failure);
+    if (failures.length) toast(`${failures[0].title} did not run on ${BACKEND_NAMES[failures[0].backend]}: ${failures[0].message}`);
     if (!results.length) {
         renderHome();
         if (controller.signal.aborted) toast(document.hidden ? "Stopped: the tab was hidden." : "Stopped.");
-        return;
+        return null;
     }
-    const report = createReport(device, settings, results);
+    // In suite and cascade order, whatever the order they ran in
+    const place = (r: ScenarioResult): number => defs.findIndex((d) => d.id === r.id) * BACKENDS.length + BACKENDS.indexOf(r.backend);
+    results.sort((a, b) => place(a) - place(b));
+    const report = createReport(device, settings, results, failures);
     saveToHistory(report);
     renderResults(report);
     if (controller.signal.aborted) toast("Stopped early: the last scene is marked incomplete.");
+    return report;
 }
 
 // ------------------------------------------------------------------------------------------------ results
@@ -412,21 +487,32 @@ function metric(label: string, value: string, unit = "", hint?: string, tone = "
     return h("div.metric", { title: hint, class: `metric ${tone}` }, h("span.metric-label", label), h("b", value, unit ? h("small", unit) : null));
 }
 
+/** The highest score of a report. */
+const bestScore = (report: BenchmarkReport): BenchmarkReport["scores"][number] | undefined => [...report.scores].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+
 function renderResults(report: BenchmarkReport): void {
     document.body.className = "results";
     window.scrollTo(0, 0);
     const defs = new Map(SCENARIOS.map((s) => [s.id, s]));
     const base = comparison && comparison.id !== report.id ? comparison : null;
-    const baseOf = (id: string): ScenarioResult | undefined => base?.scenarios.find((s) => s.id === id);
+    // A result compares with the opened report (the same backend when it has it), or with the baseline backend of this run
+    const measured = BACKENDS.filter((b) => report.scenarios.some((s) => s.backend === b));
+    const several = measured.length > 1;
+    const baseline = baselineBackend(measured);
+    const baseOf = (s: ScenarioResult): ScenarioResult | undefined => {
+        if (base) return base.scenarios.find((x) => x.id === s.id && x.backend === s.backend) ?? base.scenarios.find((x) => x.id === s.id);
+        return s.backend === baseline ? undefined : report.scenarios.find((x) => x.id === s.id && x.backend === baseline);
+    };
+    const compares = !!base || several;
     const charts: (() => void)[] = [];
 
     const vsync = report.settings.mode === "vsync";
     const capped = vsync && report.scenarios.some((s) => s.fps.average > report.device.refreshRateHz * 0.95);
     const summaryRows = report.scenarios.map((s) => {
-        const b = baseOf(s.id);
+        const b = baseOf(s);
         return h(
             "tr",
-            h("td", h("a", { href: `#scn-${s.id}` }, s.title), s.completed ? null : h("span.badge.warn", "incomplete")),
+            h("td", h("a", { href: `#scn-${s.id}-${s.backend}` }, s.title), chip(s.backend), s.completed ? null : h("span.badge.warn", "incomplete")),
             h("td.num.strong", fmt.fps(s.fps.average), b ? h("span.delta", { class: `delta ${s.fps.average >= b.fps.average ? "up" : "down"}` }, fmt.delta(s.fps.average, b.fps.average)) : null),
             h("td.num", fmt.fps(s.fps.low1)),
             h("td.num", fmt.fps(s.fps.low01)),
@@ -434,8 +520,10 @@ function renderResults(report: BenchmarkReport): void {
             h("td.num", fmt.fps(s.fps.max)),
             h("td.num", fmt.ms(s.frameMs.median)),
             h("td.num", fmt.ms(s.frameMs.p99)),
+            h("td.num", fmt.ms(s.cpu.stepMs.median)),
+            h("td.num", s.gpuMs ? fmt.ms(s.gpuMs.median) : "–"),
             h("td.num", fmt.int(s.pacing.stutters)),
-            b ? h("td.num.muted", fmt.fps(b.fps.average)) : null,
+            compares ? h("td.num.muted", b ? `${fmt.fps(b.fps.average)}${b.backend === s.backend ? "" : ` ${BACKEND_NAMES[b.backend]}`}` : "–") : null,
         );
     });
 
@@ -457,7 +545,19 @@ function renderResults(report: BenchmarkReport): void {
             base ? "Change comparison" : "Compare with a report",
         ),
         base ? h("button.secondary", { type: "button", onclick: () => ((comparison = null), renderResults(report)) }, "Clear comparison") : null,
-        h("button.secondary", { type: "button", onclick: () => void runSuite(report.scenarios.map((s) => defs.get(s.id)).filter((d): d is ScenarioDefinition => !!d)) }, "Run again"),
+        h(
+            "button.secondary",
+            {
+                type: "button",
+                onclick: async () => {
+                    const available = (await detectBackends()).filter((s) => s.available).map((s) => s.id);
+                    const backends = report.settings.backends.filter((b) => available.includes(b));
+                    if (!backends.length) return toast(`${backendNames(report.settings.backends)} cannot run here.`);
+                    await runSuite(SCENARIOS.filter((d) => report.summary.some((s) => s.id === d.id)), { mode: report.settings.mode, resolution: resolutionOf(report.settings), backends });
+                },
+            },
+            "Run again",
+        ),
     );
 
     const summary = h(
@@ -466,18 +566,29 @@ function renderResults(report: BenchmarkReport): void {
             "div.wrap",
             h(
                 "div.score",
+                { class: several ? "score several" : "score" },
                 h("span.score-label", "Suite score"),
-                h("b", report.score ? fmt.fps(report.score) : "–"),
+                report.scores.map((s) => {
+                    const other = base ? (scoreOf(base, s.backend) ?? bestScore(base)) : s.backend === baseline ? undefined : scoreOf(report, baseline);
+                    return h(
+                        "div.score-row",
+                        h("b", fmt.fps(s.score)),
+                        chip(s.backend),
+                        other?.score && s.score ? h("span", { class: `delta ${s.score >= other.score ? "up" : "down"}` }, `${fmt.delta(s.score, other.score)} vs ${base ? "comparison" : BACKEND_NAMES[other.backend]} (${fmt.fps(other.score)}${base && other.backend !== s.backend ? ` ${BACKEND_NAMES[other.backend]}` : ""})`) : null,
+                    );
+                }),
                 h("span.score-unit", "fps, geometric mean of average FPS"),
-                base?.score && report.score ? h("span", { class: `delta ${report.score >= base.score ? "up" : "down"}` }, `${fmt.delta(report.score, base.score)} vs comparison (${fmt.fps(base.score)})`) : null,
             ),
             h(
                 "div.run-meta",
                 h("p", h("b", new Date(report.createdAt).toLocaleString()), ` · BrioJS ${report.engine.version} (${report.engine.commit.slice(0, 7)}, ${report.engine.branch})`),
-                h("p", `${vsync ? "Display-synced" : "Unlocked"} · ${report.settings.resolution} · ${report.device.browser} · ${report.device.gpuRenderer || "unknown GPU"}`),
-                base ? h("p.muted", `Compared with: ${new Date(base.createdAt).toLocaleString()} · ${base.settings.mode === "vsync" ? "Display-synced" : "Unlocked"} · ${base.settings.resolution} · ${base.label}`) : null,
+                h("p", `${backendNames(report.settings.backends)} · ${modeName(report.settings.mode)} · ${report.settings.resolution} · ${report.device.browser} · ${report.device.gpuRenderer || "unknown GPU"}`),
+                base ? h("p.muted", `Compared with: ${new Date(base.createdAt).toLocaleString()} · ${backendNames(base.settings.backends)} · ${modeName(base.settings.mode)} · ${base.settings.resolution} · ${base.label}`) : null,
                 capped ? h("p.notice", `Some scenes reached the display refresh rate (${report.device.refreshRateHz} Hz), which caps display-synced runs. Run in Unlocked mode to measure the headroom.`) : null,
                 base && base.settings.mode !== report.settings.mode ? h("p.notice", "The comparison was run in another pacing mode: its numbers are not comparable.") : null,
+                report.failures.map((f) => h("p.notice", `${f.title} did not run on ${BACKEND_NAMES[f.backend]}: ${f.message}.`)),
+                /swiftshader|llvmpipe|basic render/i.test(report.device.gpuRenderer) ? h("p.notice", "This browser draws in software, without the GPU: the times say nothing about how the backends compare on real hardware.") : null,
+                !vsync && several && measured.includes("canvas2d") ? h("p.notice", "In Unlocked mode, Canvas2D times cover the main thread only: the browser does not let the page wait for a 2D canvas. Compare it in Display-synced mode.") : null,
                 actions,
             ),
             h(
@@ -496,8 +607,10 @@ function renderResults(report: BenchmarkReport): void {
                             h("th.num", "Peak"),
                             h("th.num", "Median ms"),
                             h("th.num", "p99 ms"),
+                            h("th.num", { title: "Median main-thread time per frame" }, "CPU ms"),
+                            h("th.num", { title: "Median GPU time per frame, where the browser exposes a timer" }, "GPU ms"),
                             h("th.num", "Stutters"),
-                            base ? h("th.num", "Compared") : null,
+                            compares ? h("th.num", "Compared") : null,
                         ),
                     ),
                     h("tbody", summaryRows),
@@ -509,7 +622,7 @@ function renderResults(report: BenchmarkReport): void {
     const sections = report.scenarios.map((s) => {
         const def = defs.get(s.id);
         const accent = def?.accent ?? "#8ab4ff";
-        const b = baseOf(s.id);
+        const b = baseOf(s);
         const frameCanvas = h("canvas.chart");
         const histCanvas = h("canvas.chart");
         const bands = s.segments.reduce<{ start: number; end: number; name: string }[]>((list, seg) => {
@@ -533,13 +646,13 @@ function renderResults(report: BenchmarkReport): void {
         const counters = Object.entries(s.counters);
         return h(
             "section.scenario-result",
-            { id: `scn-${s.id}`, style: { "--accent": accent } },
+            { id: `scn-${s.id}-${s.backend}`, style: { "--accent": accent } },
             h(
                 "div.wrap",
                 h(
                     "header.scn-head",
                     def ? h("img", { src: def.poster, alt: "" }) : null,
-                    h("div", h("p.kicker", def?.subtitle ?? ""), h("h2", s.title, s.completed ? null : h("span.badge.warn", "incomplete")), h("p.muted", `${fmt.int(s.frames)} frames in ${(s.wallMs / 1000).toFixed(1)} s · version ${s.version}`)),
+                    h("div", h("p.kicker", def?.subtitle ?? ""), h("h2", s.title, chip(s.backend), s.completed ? null : h("span.badge.warn", "incomplete")), h("p.muted", `${fmt.int(s.frames)} frames in ${(s.wallMs / 1000).toFixed(1)} s · version ${s.version}`)),
                 ),
                 h(
                     "div.metrics",
@@ -557,7 +670,7 @@ function renderResults(report: BenchmarkReport): void {
                     metric("Stable frames", fmt.pct(s.pacing.stability), "", "Frames within 20% of the median"),
                     metric("Worst frame", fmt.ms(s.frameMs.max), "ms", "The longest frame time"),
                 ),
-                h("div.chart-card", h("div.chart-title", h("b", "Frame time"), h("span.legend", h("i", { style: { background: accent } }), "frame", h("i.cpu"), "CPU", b ? [h("i.cmp"), "comparison"] : null)), frameCanvas),
+                h("div.chart-card", h("div.chart-title", h("b", "Frame time"), h("span.legend", h("i", { style: { background: accent } }), "frame", h("i.cpu"), "CPU", b ? [h("i.cmp"), base ? "comparison" : BACKEND_NAMES[b.backend]] : null)), frameCanvas),
                 h(
                     "div.two",
                     h("div.chart-card", h("div.chart-title", h("b", "Distribution")), histCanvas),
@@ -602,7 +715,7 @@ function renderResults(report: BenchmarkReport): void {
                                 h("th.num", "GPU ms"),
                                 h("th.num", "Draws"),
                                 h("th.num", "Triangles"),
-                                b ? h("th.num", "Compared") : null,
+                                b ? h("th.num", base ? "Compared" : BACKEND_NAMES[b.backend]) : null,
                             ),
                         ),
                         h(
@@ -646,7 +759,9 @@ function renderResults(report: BenchmarkReport): void {
                     ["CPU threads", dv.cpuThreads ?? "unknown"],
                     ["Memory", dv.memoryGiB ? `≥ ${dv.memoryGiB} GiB` : "unknown"],
                     ["Display", `${dv.screen.width} × ${dv.screen.height} @ ${dv.screen.devicePixelRatio}x · ${dv.refreshRateHz} Hz`],
-                    ["WebGL2 / GPU timer", `${dv.webgl2 ? "yes" : "no"} / ${dv.gpuTimer ? "yes" : "no"}`],
+                    ["Render backends", dv.backends.length ? dv.backends.map((b) => `${BACKEND_NAMES[b.id]}: ${b.available ? "yes" : (b.reason ?? "no")}`).join(" · ") : "not recorded"],
+                    ["WebGPU adapter", dv.webgpu ? [dv.webgpu.vendor, dv.webgpu.architecture, dv.webgpu.description].filter(Boolean).join(" ") : "none"],
+                    ["GPU timer", `WebGL2 ${dv.gpuTimer ? "yes" : "no"} · WebGPU ${dv.webgpu?.gpuTimer ? "yes" : "no"}`],
                     ["Max texture", dv.maxTextureSize ?? "unknown"],
                     ["Report id", report.id],
                 ].map(([k, v]) => [h("dt", String(k)), h("dd", String(v))]),
@@ -676,4 +791,35 @@ function renderResults(report: BenchmarkReport): void {
 
 export function start(): void {
     renderHome();
+}
+
+declare global {
+    interface Window {
+        /** The report of a run started from the address, for `scripts/run.mjs`; `null` when nothing ran. */
+        __report?: BenchmarkReport | null;
+    }
+}
+
+/**
+ * Starts a run from the address: ?run=<ids|all>[&backends=webgpu,webgl2][&mode=unlocked][&resolution=1080p]
+ * A name that does not exist stops it, and a backend that does not start is reported, never replaced.
+ */
+export async function startFromAddress(params: URLSearchParams): Promise<void> {
+    renderHome();
+    const list = (name: string): string[] => (params.get(name) ?? "").split(",").filter(Boolean);
+    const ids = list("run");
+    const defs = ids.includes("all") || !ids.length ? SCENARIOS : SCENARIOS.filter((s) => ids.includes(s.id));
+    const asked = list("backends");
+    const unknown = [...ids.filter((id) => id !== "all" && !SCENARIOS.some((s) => s.id === id)), ...asked.filter((b) => !isBackendId(b))];
+    if (unknown.length) {
+        toast(`Unknown in the address: ${unknown.join(", ")}`);
+        window.__report = null;
+        return;
+    }
+    const resolution = params.get("resolution");
+    window.__report = await runSuite(defs, {
+        mode: params.get("mode") === "unlocked" ? "unlocked" : "vsync",
+        resolution: resolution === "1080p" || resolution === "native" ? resolution : "720p",
+        backends: asked.length ? BACKENDS.filter((b) => asked.includes(b)) : chosenBackends(await detectBackends()),
+    });
 }
