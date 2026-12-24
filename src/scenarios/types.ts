@@ -1,4 +1,5 @@
 import type { BrioGame } from "@brio-js/core";
+import type { BackendId } from "../runner/backends";
 
 /** Where and how big a scenario renders. */
 export interface ScenarioSettings {
@@ -9,6 +10,8 @@ export interface ScenarioSettings {
     pixelRatio: number;
     /** Element the game creates its canvas in. */
     container: HTMLElement;
+    /** Render backend the game asks for; the runner checks that it got it. */
+    backend: BackendId;
 }
 
 /** A named part of the timeline, measured separately. `start` is in seconds from the start of the measured part. */
@@ -64,6 +67,8 @@ export interface ScenarioDefinition {
     /** The workload in numbers, for reproduction in other engines. */
     spec: Record<string, string | number>;
     credits: Credit[];
+    /** Backends that can run it; the GPU ones when left out. */
+    backends?: readonly BackendId[];
     build(settings: ScenarioSettings): Promise<ScenarioInstance>;
 }
 

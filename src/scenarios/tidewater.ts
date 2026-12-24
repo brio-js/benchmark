@@ -2,9 +2,9 @@
 // 400 × 400 grid of ocean with Gerstner waves (three wave evaluations per vertex for the normal) and rippled water, a
 // procedural terrain shader (fbm sand, grass and rock with a tide line), 90,000 grass blades bent by wind gusts in the
 // vertex shader and a sky with fbm clouds over the whole screen. Three shots put each workload in front of the camera.
-import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D, BrioShader } from "@brio-js/core";
+import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D } from "@brio-js/core";
 import { CameraPath, ModelLibrary, createGame, flatten, place, random, skyAssets, skyDome, v3 } from "./common";
-import { GRASS_FRAGMENT, GRASS_VERTEX, TERRAIN_FRAGMENT, WATER_FRAGMENT, WATER_VERTEX } from "./shaders";
+import { GRASS_FRAGMENT, GRASS_VERTEX, TERRAIN_FRAGMENT, WATER_FRAGMENT, WATER_VERTEX, hookShader } from "./shaders";
 import { KAYKIT_LICENSE, type ScenarioDefinition } from "./types";
 
 const DURATION = 30;
@@ -197,7 +197,7 @@ export const tidewater: ScenarioDefinition = {
                 fog: { color: "#b5d8f0", near: 140, far: 650, radius: 420 },
             }),
             BrioMesh.createPlane("tw_mesh_sea", 700, 700, SEA_SEGMENTS),
-            new BrioShader("tw_shd_sea", { fragment: WATER_FRAGMENT, vertex: WATER_VERTEX }),
+            hookShader("tw_shd_sea", WATER_FRAGMENT, WATER_VERTEX),
             new BrioMaterial("tw_mat_sea", {
                 shading: "standard",
                 color: "#2d7fa0",
@@ -205,14 +205,14 @@ export const tidewater: ScenarioDefinition = {
                 parameters: { uDeep: "#073a5c", uShallow: "#1d8aa8", uFoam: "#f2fbff", uSkyTint: "#9cc8ea", uLevel: 0.42, uWaveHeight: 0.75, uWaveScale: 0.85 },
             }),
             terrainMesh("tw_mesh_terrain"),
-            new BrioShader("tw_shd_terrain", { fragment: TERRAIN_FRAGMENT }),
+            hookShader("tw_shd_terrain", TERRAIN_FRAGMENT),
             new BrioMaterial("tw_mat_terrain", {
                 shading: "standard",
                 shader: "tw_shd_terrain",
                 parameters: { uSand: "#e6d3a1", uGrass: "#6ea83c", uRock: "#8c8a82", uWet: "#a08a62" },
             }),
             grassMesh("tw_mesh_grass", 99),
-            new BrioShader("tw_shd_grass", { fragment: GRASS_FRAGMENT, vertex: GRASS_VERTEX }),
+            hookShader("tw_shd_grass", GRASS_FRAGMENT, GRASS_VERTEX),
             new BrioMaterial("tw_mat_grass", {
                 shading: "lambert",
                 doubleSided: true,

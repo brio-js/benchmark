@@ -2,9 +2,9 @@
 // individual draws (BrioJS has no instancing yet, package R-08). Stresses scene traversal, frustum culling, draw call
 // submission and the shadow pass, the "lots of objects" case of engine benchmarks (Godot's culling and
 // lights_and_meshes scenes, Unity's draw call tests).
-import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D, BrioShader } from "@brio-js/core";
+import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D } from "@brio-js/core";
 import { CameraPath, ModelLibrary, createGame, hexDistance, hexRange, hexToWorld, place, random, skyAssets, skyDome, v3 } from "./common";
-import { WATER_FRAGMENT, WATER_VERTEX } from "./shaders";
+import { WATER_FRAGMENT, WATER_VERTEX, hookShader } from "./shaders";
 import { KAYKIT_LICENSE, type ScenarioDefinition } from "./types";
 
 const S = 3;
@@ -55,7 +55,7 @@ export const kingdom: ScenarioDefinition = {
             ...lib.assets,
             ...skyAssets("k", { top: "#1d58c2", horizon: "#86bbeb", ground: "#7fb4d6", sun: "#fff1d6", sunDirection: v3(0.5, 0.6, 0.4), clouds: 0.7, fog: { color: "#93c2ea", near: 260, far: 900, radius: 400 } }),
             BrioMesh.createPlane("k_mesh_sea", 1700, 1700, 140),
-            new BrioShader("k_shd_sea", { fragment: WATER_FRAGMENT, vertex: WATER_VERTEX }),
+            hookShader("k_shd_sea", WATER_FRAGMENT, WATER_VERTEX),
             new BrioMaterial("k_mat_sea", {
                 shading: "standard",
                 color: "#2d7fa0",

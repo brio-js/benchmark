@@ -20,12 +20,35 @@ local engine build, run `npm pack` in a checkout of [`brio-js`](https://github.c
 
 Development aids:
 
-- `/?preview=<id>&t=<seconds>[&w=1280&h=720][&fine][&clean][&play]` renders one frame of a scenario at a given
-  time (`fine` pre-rolls at 1/60 s instead of 0.1 s steps; `play` keeps it running).
-- `node scripts/capture.mjs <url> <dir> <id>@<t>,... [--clean] [--poster] [--fine] [--gpu]` takes screenshots
-  through the preview mode with Playwright (set `CHROMIUM_PATH` to use a specific Chromium). The card posters in
-  `public/posters/` come from `--clean --poster`.
+- `/?run=<ids or all>[&backends=webgpu,webgl2][&mode=unlocked][&resolution=1080p]` starts a run from the address.
+- `/?preview=<id>&t=<seconds>[&backend=webgpu][&w=1280&h=720][&fine][&clean][&play]` renders one frame of a scenario at
+  a given time (`fine` pre-rolls at 1/60 s instead of 0.1 s steps; `play` keeps it running).
+- `node scripts/run.mjs <url> <report.json> [--run=sprites] [--backends=webgpu,webgl2] [--mode=unlocked] [--gpu]` runs
+  scenarios from the command line and saves the report.
+- `node scripts/compare-backends.mjs <url> <dir> [<id>@<t>,...]` draws the same frames with two backends and fails when
+  the pictures differ beyond antialiasing. Run it after changing a shader.
+- `node scripts/capture.mjs <url> <dir> <id>@<t>,... [--backend=webgpu] [--clean] [--poster] [--fine] [--gpu]` takes
+  screenshots through the preview mode. The card posters in `public/posters/` come from `--clean --poster`.
+- These three scripts use Playwright (set `CHROMIUM_PATH` to use a specific Chromium). Without `--gpu` they render on
+  the CPU, where times say nothing about players' devices: WebGPU in particular is several times slower there.
 - `node scripts/bake-characters.mjs <KayKit Adventurers folder> public/assets/characters` re-bakes the characters.
+
+## Comparing render backends
+
+The engine draws with WebGPU, WebGL2 or Canvas2D (its cascade, in that order). The site measures them apart:
+
+- **Choose one to measure it alone, or several to compare them.** Each scenario then runs on every chosen backend in a
+  row, and the order alternates between scenarios so a warming device does not favour one.
+- **No silent fallback.** The runner asks for a backend by name and checks that it got it. A scenario that does not start
+  on a backend, or that loses it halfway, is listed as not run; the others go on.
+- **What the results show.** One score per backend, over the scenarios that all of them completed, and the difference to
+  WebGL2 (or to the first backend, without WebGL2) in the table, the charts and every part. An opened report compares each
+  backend with the same one of that report, when it has it.
+- **Same work on both GPU backends.** Every scenario shader is written in GLSL and in WGSL (`src/scenarios/shaders.ts`),
+  and `scripts/compare-backends.mjs` compares the pictures.
+- **Canvas2D runs only `sprites`.** It is the software renderer: one frame of the 3D scenes takes it seconds, and without
+  their shaders and shadows. For small 3D scenes on Canvas2D, use `benchmarks/run.mjs --backend canvas2d` of the engine.
+- WebGPU needs a version of the engine that has it. Until the pinned one does, the option is shown as not available.
 
 ## How it measures
 
@@ -36,8 +59,9 @@ Development aids:
   (shader compilation, uploads) and the slowest warm-up frame are reported apart.
 - **Two pacing modes.** *Display-synced* (`vsync`) renders one frame per `requestAnimationFrame` and records the
   interval between frames: what a player sees, capped at the refresh rate. *Unlocked* renders frames back to back
-  in tasks and waits for the GPU after each one (a 1-pixel `readPixels` on the WebGL2 context), so the frame time is
-  the CPU plus GPU cost of the frame, above the refresh rate. Only compare runs of the same mode.
+  in tasks and waits for the GPU after each one (`RenderBackend.finish()`, a 1-pixel readback), so the frame time is
+  the CPU plus GPU cost of the frame, above the refresh rate. A 2D canvas has no such wait, so there Canvas2D times
+  cover the main thread only: compare it display-synced. Only compare runs of the same mode.
 - **Segments.** Every scenario is cut into named parts measured on their own. The lighting, particle and sprite
   scenarios replay the same camera loop while the load grows, so the cost of one feature is the difference between
   two parts.
@@ -78,27 +102,29 @@ A port can use the skinned originals; the draw count is the same (one per charac
 
 ## The report (JSON)
 
-A run downloads as one file, `brio-bench-<engine version>-<mode>-<date>.json`, schema `brio-bench/1`
-(`src/report.ts`):
+A run downloads as one file, `brio-bench-<engine version>-<backends>-<mode>-<date>.json`, schema
+`brio-bench/2` (`src/report.ts`). Reports of `brio-bench/1` still open: they name no backend, so they are read as WebGL2
+(Canvas2D for the sprites of BrioJS before 0.4, and on devices without WebGL2).
 
 | Field                     | Content                                                                                       |
 | ------------------------- | --------------------------------------------------------------------------------------------- |
 | `engine`                  | BrioJS version; commit, branch and build time of the site                                    |
-| `device`                  | Browser, platform, CPU threads, memory class, GPU vendor and renderer, display size, pixel ratio and refresh rate, WebGL2 and GPU timer support |
-| `settings`                | Pacing mode, rendered resolution, pixel ratio                                                 |
-| `score`                   | Geometric mean of the average FPS of the completed scenarios                                  |
-| `summary[]`               | Per scenario: average, 1% low, 0.1% low, minimum and peak FPS, median and p99 frame time, stutters |
-| `scenarios[]`             | Everything the runner measured (`ScenarioResult` in `src/runner/runner.ts`), below            |
+| `device`                  | Browser, platform, CPU threads, memory class, GPU vendor and renderer, display size, pixel ratio and refresh rate, the backends that start on it, WebGPU adapter, GPU timer support |
+| `settings`                | Pacing mode, backends, rendered resolution, pixel ratio                                                 |
+| `scores[]`                | Per backend: geometric mean of the average FPS of the scenarios that every backend completed  |
+| `summary[]`               | Per scenario and backend: average, 1% low, 0.1% low, minimum and peak FPS, median and p99 frame time, stutters |
+| `scenarios[]`             | Everything the runner measured per scenario and backend (`ScenarioResult` in `src/runner/runner.ts`), below |
+| `failures[]`              | Scenarios that did not run on a backend, and why                                              |
 
-Per scenario:
+Per scenario and `backend`:
 
 | Field              | Meaning                                                                                                   |
 | ------------------ | --------------------------------------------------------------------------------------------------------- |
 | `fps`              | `average` (frames / wall time), `median`, `max` (peak), `min`, `low1` and `low01` (1000 / mean of the slowest 1% and 0.1% of frame times) |
 | `frameMs`          | Frame time distribution: mean, standard deviation, min, p1, p5, p25, median, p75, p90, p95, p99, p99.9, max |
 | `pacing`           | `jitterMs` (mean absolute change between consecutive frames) and its p95, `stutters` (frames over twice the mean of their 16 neighbours and 8 ms slower), `hitches` (frames over 50 ms), `stability` (share within 20% of the median), `within16ms`, `within33ms` |
-| `cpu`              | Main-thread time per frame (`stepMs`) and the engine profiler's `updateMs` and `renderMs`                 |
-| `gpuMs`            | GPU time of the 3D pass (`EXT_disjoint_timer_query_webgl2`), `null` where the browser hides it            |
+| `cpu`              | Main-thread time per frame without the wait for the GPU (`stepMs`; reports of `brio-bench/1` include the wait in the unlocked mode) and the engine profiler's `updateMs` and `renderMs`                 |
+| `gpuMs`            | GPU time of the 3D pass (`EXT_disjoint_timer_query_webgl2`, or `timestamp-query` on WebGPU), `null` where the browser hides it            |
 | `rendering`        | Draw calls (3D GPU draws plus one per 2D object and tile chunk), triangles, objects drawn and culled      |
 | `counters`         | Scenario workload per frame, such as live CPU particles, GPU particles, lights, sprites                   |
 | `load`             | Build time, first frame, slowest warm-up frame (ms)                                                       |
