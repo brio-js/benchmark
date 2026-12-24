@@ -4,7 +4,7 @@
 
 Brio Bench (<https://bm.briojs.gregorium.com>) measures BrioJS in the visitor's browser: complete scenes built from openly licensed
 game assets, stepped identically on every machine, with every result exported as JSON. It answers how real scenes run on
-real devices, which the synthetic scenes of `benchmarks/run.mjs` in `brio-js/brio-js` cannot.
+real devices, which the synthetic scenes of `benchmarks/run.mjs` in `brio-js/core` cannot.
 
 ## 2. Project Type
 

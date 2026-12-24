@@ -4,7 +4,7 @@
 
 Brio Bench (<https://bm.briojs.gregorium.com>) measures BrioJS in the visitor's browser: complete scenes built from openly licensed
 game assets, stepped identically on every machine, with every result exported as JSON. It answers how real scenes run on
-real devices, which the synthetic scenes of `benchmarks/run.mjs` in `brio-js/brio-js` cannot.
+real devices, which the synthetic scenes of `benchmarks/run.mjs` in `brio-js/core` cannot.
 
 The stone of the repository holds the design decisions, invariants and contracts.
 
@@ -17,7 +17,7 @@ The stone of the repository holds the design decisions, invariants and contracts
 
 ## 3. Integration Points
 
-- **Engine**: `@brio-js/core` from npm. `brio-js/brio-js` runs the checks of this repository against its pull requests
+- **Engine**: `@brio-js/core` from npm. `brio-js/core` runs the checks of this repository against its pull requests
   (downstream check), so a breaking engine change is seen before it is released.
 - **CI**: `.github/workflows/` calls the reusable workflows of `brio-js/.github`.
 - **Deployment**: Vercel, production from `main` and a preview for every other branch. Production uses the engine version

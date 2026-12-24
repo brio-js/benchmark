@@ -1,9 +1,32 @@
-# Brio Bench: the BrioJS benchmark site
+<p align="center">
+    <a href="https://bm.briojs.gregorium.com"><img src="https://raw.githubusercontent.com/brio-js/.github/main/brand/covers/benchmark.jpg" alt="Real scenes, honest numbers. The six scenes of Brio Bench: Hearthvale, Kingdom, Hollow Vigil, Emberhold, Tidewater and Sprite Storm." width="100%"></a>
+</p>
+
+<h1 align="center">Brio Bench</h1>
+
+<p align="center">
+    <strong>The BrioJS benchmark: real game scenes, measured frame by frame on your own machine.</strong>
+</p>
+
+<p align="center">
+    <a href="https://github.com/brio-js/benchmark/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/brio-js/benchmark/ci.yml?branch=main&label=CI&labelColor=241c15" alt="CI"></a>
+    <a href="https://bm.briojs.gregorium.com"><img src="https://img.shields.io/badge/live-bm.briojs.gregorium.com-7a4fa3?labelColor=241c15" alt="Live site"></a>
+    <a href="https://github.com/brio-js/benchmark/blob/main/LICENSE.txt"><img src="https://img.shields.io/badge/license-MIT-7a4fa3?labelColor=241c15" alt="License: MIT"></a>
+</p>
+
+<p align="center">
+    <a href="https://bm.briojs.gregorium.com"><strong>Run it</strong></a> ·
+    <a href="#how-it-measures"><strong>How it measures</strong></a> ·
+    <a href="#scenarios"><strong>Scenarios</strong></a> ·
+    <a href="#the-report-json"><strong>The report</strong></a>
+</p>
+
+---
 
 A website that measures BrioJS in the browser with real game scenes built from openly licensed assets, and exports
 every result as JSON. Deployed at <https://bm.briojs.gregorium.com>.
 
-It complements [`benchmarks/run.mjs`](https://github.com/brio-js/brio-js/tree/main/benchmarks) in the engine repository: that suite runs synthetic scenes headless in CI to catch
+It complements [`benchmarks/run.mjs`](https://github.com/brio-js/core/tree/main/benchmarks) in the engine repository: that suite runs synthetic scenes headless in CI to catch
 regressions; this site runs complete scenes on the player's own machine and GPU, the way a game runs, and reports
 frame rate, frame times and pacing the way game benchmarks and frame-time tools do.
 
@@ -15,7 +38,7 @@ bun install && bun run dev
 
 Open <http://localhost:5180>. `bun run build` type-checks the site and builds `dist/`. The site measures the version of
 `@brio-js/core` pinned in `package.json`; the version is shown in the footer and stored in every report. To measure a
-local engine build, run `npm pack` in a checkout of [`brio-js`](https://github.com/brio-js/brio-js) and then
+local engine build, run `npm pack` in a checkout of [`brio-js/core`](https://github.com/brio-js/core) and then
 `bun add --no-save <path to the .tgz>` here.
 
 Development aids:
@@ -152,6 +175,18 @@ All assets allow free use, public display included. Each folder in `public/asset
 Vercel builds every push: `main` is production, every other branch gets a preview. Production uses the pinned engine
 version; previews use the `next` version of the engine when it is newer (`scripts/preview-engine.mjs`). A new engine
 release arrives as a Dependabot pull request that raises the pinned version.
+
+## The BrioJS family
+
+| Repository | What it is |
+| --- | --- |
+| [![core](https://img.shields.io/badge/core-f19a32?style=flat-square)](https://github.com/brio-js/core) | The engine: 2D, 3D, ECS, WebGL2, audio, input and save states |
+| [![xr](https://img.shields.io/badge/xr-b8436b?style=flat-square)](https://github.com/brio-js/xr) | Virtual reality through WebXR |
+| [![mcp](https://img.shields.io/badge/mcp-2f5c40?style=flat-square)](https://github.com/brio-js/mcp) | The Model Context Protocol server, which connects AI agents to a game |
+| [![playground](https://img.shields.io/badge/playground-2c7a7b?style=flat-square)](https://github.com/brio-js/playground) | The IDE in the browser, the player and the demo games |
+| [![website](https://img.shields.io/badge/website-dc5a2a?style=flat-square)](https://github.com/brio-js/website) | The landing page |
+| [![benchmark](https://img.shields.io/badge/benchmark-7a4fa3?style=flat-square)](https://github.com/brio-js/benchmark) | **Brio Bench: real game scenes, measured on your GPU** (you are here) |
+| [![.github](https://img.shields.io/badge/.github-7c6b5a?style=flat-square)](https://github.com/brio-js/.github) | Shared workflows, templates and brand |
 
 ## License
 
