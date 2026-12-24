@@ -13,7 +13,7 @@
   written in English too.
 - Work follows `branch -> develop -> main`. Merging into `main` deploys to production.
 - Before pushing: `bun run build` (engine version check, type check, production build).
-- A change that also needs a change in the engine uses the same branch name in `brio-js/brio-js`: its downstream check
+- A change that also needs a change in the engine uses the same branch name in `brio-js/core`: its downstream check
   tests both sides together.
 
 ## Setup limitations
@@ -24,4 +24,4 @@ the user what is missing and what it blocks. Do not rewrite the project structur
 ## Keystone
 
 This project uses Keystone for architectural context. Before planning or changing code, read `.keystone/protocol.md`
-and follow it. The engine's architecture, decisions (`docs/adr/`) and plans (`docs/plans/`) live in `brio-js/brio-js`.
+and follow it. The engine's architecture, decisions (`docs/adr/`) and plans (`docs/plans/`) live in `brio-js/core`.
