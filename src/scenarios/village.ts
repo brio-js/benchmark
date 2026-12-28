@@ -2,11 +2,9 @@
 // church, market, castle, windmill and watermill with turning parts, a river with bridges, forests and mountains,
 // villagers walking the roads, a crowd cheering around a bonfire, chimney smoke, flames, embers, fireflies, clouds,
 // animated sea, a sky with procedural clouds, a shadow-casting sun and eight lanterns that light up at dusk.
-import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D, BrioShader } from "@brio-js/core";
+import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D } from "@brio-js/core";
 import {
-    BILLBOARD_VERTEX,
     CameraPath,
-    GPU_PARTICLE_VERTEX,
     ModelLibrary,
     ParticlePool,
     cameraBasis,
@@ -26,16 +24,7 @@ import {
     type Vec3,
 } from "./common";
 import { Cast, Walker, type Character, type Person } from "./people";
-import {
-    FIRE_FRAGMENT,
-    FIRE_PARTICLE,
-    MOTE_FRAGMENT,
-    MOTE_PARTICLE,
-    PUFF_FRAGMENT,
-    SPARK_FRAGMENT,
-    WATER_FRAGMENT,
-    WATER_VERTEX,
-} from "./shaders";
+import { BILLBOARD_VERTEX, FIRE_FRAGMENT, FIRE_PARTICLE, MOTE_FRAGMENT, MOTE_PARTICLE, PUFF_FRAGMENT, SPARK_FRAGMENT, WATER_FRAGMENT, WATER_VERTEX, gpuParticleVertex, hookShader } from "./shaders";
 import { KAYKIT_LICENSE, type ScenarioDefinition } from "./types";
 
 /** World scale of the KayKit hexagon pack: one tile is 6 m wide. */
@@ -179,7 +168,7 @@ export const village: ScenarioDefinition = {
                 fog: { color: "#f4b994", near: 80, far: 540, radius: 300 },
             }),
             BrioMesh.createPlane("v_mesh_sea", 1000, 1000, 200),
-            new BrioShader("v_shd_sea", { fragment: WATER_FRAGMENT, vertex: WATER_VERTEX }),
+            hookShader("v_shd_sea", WATER_FRAGMENT, WATER_VERTEX),
             new BrioMaterial("v_mat_sea", {
                 shading: "standard",
                 color: "#2d7fa0",
@@ -195,13 +184,13 @@ export const village: ScenarioDefinition = {
                 },
             }),
             quadMesh("v_mesh_quad"),
-            new BrioShader("v_shd_puff", { fragment: PUFF_FRAGMENT, vertex: BILLBOARD_VERTEX }),
-            new BrioShader("v_shd_spark", { fragment: SPARK_FRAGMENT, vertex: BILLBOARD_VERTEX }),
+            hookShader("v_shd_puff", PUFF_FRAGMENT, BILLBOARD_VERTEX),
+            hookShader("v_shd_spark", SPARK_FRAGMENT, BILLBOARD_VERTEX),
             smokeMaterial,
             emberMaterial,
             bulbMaterial,
             particleMesh("v_mesh_fire", 600, 9, BONFIRE_POS, v3(0.55, 3.6, 0.55)),
-            new BrioShader("v_shd_fire", { fragment: FIRE_FRAGMENT, vertex: GPU_PARTICLE_VERTEX(FIRE_PARTICLE) }),
+            hookShader("v_shd_fire", FIRE_FRAGMENT, gpuParticleVertex(FIRE_PARTICLE)),
             new BrioMaterial("v_mat_fire", {
                 shading: "unlit",
                 opacity: 0.999,
@@ -210,7 +199,7 @@ export const village: ScenarioDefinition = {
                 parameters: { uSize: 1, uOrigin: [BONFIRE_POS.x, BONFIRE_POS.y + 0.3, BONFIRE_POS.z], uHeight: 2.4, uCore: "#ffb347", uTip: "#ff3a12" },
             }),
             particleMesh("v_mesh_flies", 400, 17, v3(-6, 0.6, RIVER_Z), v3(28, 2.5, 5)),
-            new BrioShader("v_shd_flies", { fragment: MOTE_FRAGMENT, vertex: GPU_PARTICLE_VERTEX(MOTE_PARTICLE) }),
+            hookShader("v_shd_flies", MOTE_FRAGMENT, gpuParticleVertex(MOTE_PARTICLE)),
             new BrioMaterial("v_mat_flies", {
                 shading: "unlit",
                 opacity: 0.999,

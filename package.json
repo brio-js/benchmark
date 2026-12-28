@@ -3,7 +3,7 @@
     "private": true,
     "version": "1.0.0",
     "type": "module",
-    "description": "BrioJS benchmark website: real-asset scenes measured in the browser, results exported as JSON.",
+    "description": "Brio Bench, the BrioJS benchmark: real game scenes, measured frame by frame on your own GPU and exported as JSON.",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/brio-js/benchmark.git"

@@ -3,14 +3,18 @@
 // machine, whatever its frame rate. Two loop modes:
 //   "vsync":    one frame per requestAnimationFrame, as a game runs. Frame time = interval between frames, so it
 //               includes waiting for the display; the browser caps the rate at the refresh rate.
-//   "unlocked": frames back to back in tasks (MessageChannel), each followed by a 1-pixel readPixels that waits for
-//               the GPU. Frame time = CPU + GPU cost of the frame, uncapped. Good for throughput and the score.
+//   "unlocked": frames back to back in tasks (MessageChannel), each followed by `RenderBackend.finish()`, a 1-pixel
+//               readback that waits for the GPU. Frame time = CPU + GPU cost of the frame, uncapped. Good for
+//               throughput and the score.
+// The scenario asks for one render backend by name. A run that got another one, or that lost it halfway, fails instead
+// of reporting numbers under the wrong name.
 import type { ScenarioDefinition, ScenarioInstance, ScenarioSettings } from "../scenarios/types";
+import { BACKEND_NAMES, backendOf, releaseContext, type BackendId } from "./backends";
 import { distribution, fpsSummary, pacingSummary, type Distribution, type FpsSummary, type PacingSummary } from "./stats";
 
 /**
- * Draw calls of the frame: GPU draws of the 3D passes plus one Canvas2D draw per 2D object and tile chunk (the 2D path
- * issues one `drawImage` per object, so it is counted as a draw call).
+ * Draw calls of the frame: draws of the 3D passes plus one per 2D object and tile chunk (the 2D canvas issues one
+ * `drawImage` per object; a GPU backend merges sprites, so there it counts the objects submitted).
  */
 function drawCallsOf(stats: { drawCalls3D: number; objectsDrawn: number; tileChunksDrawn: number }): number {
     return stats.drawCalls3D + stats.objectsDrawn + stats.tileChunksDrawn;
@@ -43,7 +47,7 @@ export interface RunProgress {
 export interface FrameSeries {
     /** Frame time in ms (see the loop modes). */
     frameMs: number[];
-    /** Main-thread time of scenario update + game.step in ms. */
+    /** Main-thread time of scenario update + game.step in ms, without the wait for the GPU of the unlocked mode. */
     cpuMs: number[];
     /** GPU time of the 3D pass in ms when the timer extension exists (null otherwise; results arrive late). */
     gpuMs: (number | null)[];
@@ -67,6 +71,8 @@ export interface ScenarioResult {
     id: string;
     version: number;
     title: string;
+    /** The backend that drew every frame. */
+    backend: BackendId;
     mode: LoopMode;
     completed: boolean;
     spec: Record<string, string | number>;
@@ -163,11 +169,20 @@ export async function runScenario(def: ScenarioDefinition, options: RunOptions):
     profile.smoothing = 1;
     profile.enabled = true;
 
-    // The WebGL2 backend renders into its own canvas, so the GPU work is waited for through the backend
+    // The GPU backends render into their own canvas, so the GPU work is waited for through the backend
     // (RenderBackend.finish(); a 2D canvas readback could drop the game canvas out of acceleration)
     const backend = game.renderBackend;
-    // Kept to release the context right after the run (browsers cap live contexts; dispose() leaves it to the GC)
-    const context = (backend as { context?: WebGL2RenderingContext | null } | undefined)?.context ?? null;
+    const close = (): void => {
+        instance.dispose?.();
+        game.end();
+        releaseContext(backend);
+        settings.container.replaceChildren();
+    };
+    if (backendOf(game) !== settings.backend) {
+        const used = BACKEND_NAMES[backendOf(game)];
+        close();
+        throw new Error(`the engine used ${used} because ${BACKEND_NAMES[settings.backend]} did not start`);
+    }
     const sync = (): void => {
         if (mode === "unlocked") backend?.finish();
     };
@@ -199,6 +214,7 @@ export async function runScenario(def: ScenarioDefinition, options: RunOptions):
     let lastTime = -1;
     let lastProgress = 0;
     let completed = true;
+    let lost = false;
 
     const segments = def.segments;
     const segmentAt = (t: number): string => {
@@ -219,10 +235,17 @@ export async function runScenario(def: ScenarioDefinition, options: RunOptions):
                 finish();
                 return;
             }
+            if (game.renderBackend !== backend) {
+                lost = true;
+                finish();
+                return;
+            }
             const simTime = (frame - warmupFrames) * DT;
             const start = performance.now();
             instance.update(simTime, DT);
             game.step(DT);
+            // Before waiting for the GPU: the wait is part of the frame, not of the main thread's work
+            const cpu = performance.now() - start;
             sync();
             const end = performance.now();
             const cost = end - start;
@@ -238,7 +261,7 @@ export async function runScenario(def: ScenarioDefinition, options: RunOptions):
                 }
                 // vsync: the interval between this frame and the previous one; unlocked: the frame's own cost
                 frameMs[i] = mode === "vsync" ? time - lastTime : cost;
-                cpuMs[i] = cost;
+                cpuMs[i] = cpu;
                 updateMs[i] = profile.section("update") + profile.section("fixed") + profile.section("collisions");
                 renderMs[i] = profile.section("render");
                 const gpu = profile.gpu;
@@ -272,7 +295,7 @@ export async function runScenario(def: ScenarioDefinition, options: RunOptions):
                     segment: frame <= warmupFrames ? "Warm-up" : segmentAt(simTime),
                     fps: avg > 0 ? 1000 / avg : 0,
                     frameMs: last,
-                    cpuMs: cost,
+                    cpuMs: cpu,
                     drawCalls: drawCallsOf(stats),
                     triangles: stats.triangles3D,
                     recent,
@@ -283,6 +306,10 @@ export async function runScenario(def: ScenarioDefinition, options: RunOptions):
         };
         loop.next(tick);
     });
+    if (lost) {
+        close();
+        throw new Error(`the engine left ${BACKEND_NAMES[settings.backend]} during the run`);
+    }
 
     const measured = Math.max(0, frame - warmupFrames);
     const heapEnd = heapMB();
@@ -315,6 +342,7 @@ export async function runScenario(def: ScenarioDefinition, options: RunOptions):
         id: def.id,
         version: def.version,
         title: def.title,
+        backend: settings.backend,
         mode,
         completed: completed && measured === measuredFrames,
         spec: def.spec,
@@ -351,9 +379,6 @@ export async function runScenario(def: ScenarioDefinition, options: RunOptions):
         },
     };
 
-    instance.dispose?.();
-    game.end();
-    context?.getExtension("WEBGL_lose_context")?.loseContext();
-    settings.container.replaceChildren();
+    close();
     return result;
 }

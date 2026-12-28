@@ -4,6 +4,7 @@
 // so every run moves the same sprites the same way.
 import { BrioGame, BrioObject2D, BrioSprite } from "@brio-js/core";
 import { random } from "./common";
+import { BACKENDS } from "../runner/backends";
 import type { ScenarioDefinition } from "./types";
 
 const STEP = 6;
@@ -36,6 +37,7 @@ export const sprites: ScenarioDefinition = {
         dimension: "BrioJS 2D (BrioObject2D + BrioSprite)",
     },
     credits: [{ what: "Starter Kit Match-3 sprites", author: "Kenney", url: "https://github.com/KenneyNL/Starter-Kit-Match-3", license: "CC0 1.0" }],
+    backends: BACKENDS,
 
     async build(settings) {
         const max = COUNTS[COUNTS.length - 1];
@@ -48,6 +50,9 @@ export const sprites: ScenarioDefinition = {
             maxEntities: max + 16,
             pauseWhenHidden: false,
             seed: 61,
+            renderBackend: settings.backend,
+            // Sprites draw on the GPU backend, or on the game's own 2D canvas
+            renderer2D: settings.backend === "canvas2d" ? "canvas2d" : "auto",
         });
         game.background.color = "#c9b8f2";
         const k = settings.height / BASE;

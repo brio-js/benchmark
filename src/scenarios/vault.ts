@@ -2,10 +2,8 @@
 // same 8-second camera loop is flown four times while the effects grow: GPU flames and dust, then CPU sparks and
 // smoke (one draw per particle, the way hand-written effects work), then the portal (a heavy procedural shader and
 // 20,000 GPU particles), then large smoke billboards that fill the screen (overdraw).
-import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D, BrioShader, type CSSColor } from "@brio-js/core";
+import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D, type CSSColor } from "@brio-js/core";
 import {
-    BILLBOARD_VERTEX,
-    GPU_PARTICLE_VERTEX,
     ModelLibrary,
     ParticlePool,
     cameraBasis,
@@ -19,17 +17,7 @@ import {
     v3,
     type Vec3,
 } from "./common";
-import {
-    FIRE_FRAGMENT,
-    FIRE_PARTICLE,
-    MOTE_FRAGMENT,
-    MOTE_PARTICLE,
-    PORTAL_FRAGMENT,
-    PUFF_FRAGMENT,
-    SPARK_FRAGMENT,
-    TORCH_PARTICLE,
-    VORTEX_PARTICLE,
-} from "./shaders";
+import { BILLBOARD_VERTEX, FIRE_FRAGMENT, FIRE_PARTICLE, MOTE_FRAGMENT, MOTE_PARTICLE, PORTAL_FRAGMENT, PUFF_FRAGMENT, SPARK_FRAGMENT, TORCH_PARTICLE, VORTEX_PARTICLE, gpuParticleVertex, hookShader } from "./shaders";
 import { KAYKIT_LICENSE, type ScenarioDefinition } from "./types";
 
 const LOOP = 8;
@@ -154,12 +142,12 @@ export const vault: ScenarioDefinition = {
         game.preload(() => [
             ...lib.assets,
             quadMesh("dv_mesh_quad"),
-            new BrioShader("dv_shd_spark", { fragment: SPARK_FRAGMENT, vertex: BILLBOARD_VERTEX }),
-            new BrioShader("dv_shd_puff", { fragment: PUFF_FRAGMENT, vertex: BILLBOARD_VERTEX }),
+            hookShader("dv_shd_spark", SPARK_FRAGMENT, BILLBOARD_VERTEX),
+            hookShader("dv_shd_puff", PUFF_FRAGMENT, BILLBOARD_VERTEX),
             sparkMaterial,
             smokeMaterial,
             fogMaterial,
-            new BrioShader("dv_shd_torch", { fragment: FIRE_FRAGMENT, vertex: GPU_PARTICLE_VERTEX(TORCH_PARTICLE) }),
+            hookShader("dv_shd_torch", FIRE_FRAGMENT, gpuParticleVertex(TORCH_PARTICLE)),
             emitterParticleMesh("dv_mesh_torches", torches, 60, 0.07, 3),
             new BrioMaterial("dv_mat_torches", {
                 shading: "unlit",
@@ -168,7 +156,7 @@ export const vault: ScenarioDefinition = {
                 shader: "dv_shd_torch",
                 parameters: { uSize: 1, uHeight: 0.55, uCore: "#ffc061", uTip: "#ff4a14" },
             }),
-            new BrioShader("dv_shd_pit", { fragment: FIRE_FRAGMENT, vertex: GPU_PARTICLE_VERTEX(FIRE_PARTICLE) }),
+            hookShader("dv_shd_pit", FIRE_FRAGMENT, gpuParticleVertex(FIRE_PARTICLE)),
             particleMesh("dv_mesh_pit", 480, 8, v3(PIT.x, 0.2, PIT.z), v3(0.9, 0, 0.9)),
             new BrioMaterial("dv_mat_pit", {
                 shading: "unlit",
@@ -177,7 +165,7 @@ export const vault: ScenarioDefinition = {
                 shader: "dv_shd_pit",
                 parameters: { uSize: 1.3, uOrigin: [PIT.x, 0.2, PIT.z], uHeight: 2.2, uCore: "#ffb347", uTip: "#ff3010" },
             }),
-            new BrioShader("dv_shd_dust", { fragment: MOTE_FRAGMENT, vertex: GPU_PARTICLE_VERTEX(MOTE_PARTICLE) }),
+            hookShader("dv_shd_dust", MOTE_FRAGMENT, gpuParticleVertex(MOTE_PARTICLE)),
             particleMesh("dv_mesh_dust", 3000, 12, v3(0, 0.3, 0), v3(W - 1, 5, D - 1)),
             new BrioMaterial("dv_mat_dust", {
                 shading: "unlit",
@@ -186,7 +174,7 @@ export const vault: ScenarioDefinition = {
                 shader: "dv_shd_dust",
                 parameters: { uSize: 0.2, uWander: 0.9, uGlow: "#9c7448" },
             }),
-            new BrioShader("dv_shd_vortex", { fragment: MOTE_FRAGMENT, vertex: GPU_PARTICLE_VERTEX(VORTEX_PARTICLE) }),
+            hookShader("dv_shd_vortex", MOTE_FRAGMENT, gpuParticleVertex(VORTEX_PARTICLE)),
             particleMesh("dv_mesh_vortex", 20000, 15, v3(PORTAL.x, PORTAL.y - 2, PORTAL.z + 2), v3(3, 4, 2)),
             new BrioMaterial("dv_mat_vortex", {
                 shading: "unlit",
@@ -196,7 +184,7 @@ export const vault: ScenarioDefinition = {
                 parameters: { uSize: 1, uCenter: [PORTAL.x, PORTAL.y, PORTAL.z], uRadius: 3.4, uGlow: "#9a5cff" },
             }),
             BrioMesh.createPlane("dv_mesh_portal", 4.6, 4.6, 1),
-            new BrioShader("dv_shd_portal", { fragment: PORTAL_FRAGMENT }),
+            hookShader("dv_shd_portal", PORTAL_FRAGMENT),
             new BrioMaterial("dv_mat_portal", {
                 shading: "unlit",
                 opacity: 0.999,

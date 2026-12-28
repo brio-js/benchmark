@@ -2,9 +2,9 @@
 // rendered four times while the lighting grows, so every segment sees identical geometry and only the lighting cost
 // changes: moon and sky only, then eight lanterns and spotlights, then moon shadows, then 4096² shadows with swinging
 // lanterns and sweeping spotlights. The difference between segments is the price of each lighting feature.
-import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D, BrioShader, type CSSColor } from "@brio-js/core";
-import { GPU_PARTICLE_VERTEX, ModelLibrary, createGame, flatten, particleMesh, place, random, skyAssets, skyDome, uid, v3, type Vec3 } from "./common";
-import { MOTE_FRAGMENT, MOTE_PARTICLE } from "./shaders";
+import { BrioCamera3D, BrioLight, BrioMaterial, BrioMesh, BrioObject3D, type CSSColor } from "@brio-js/core";
+import { ModelLibrary, createGame, flatten, particleMesh, place, random, skyAssets, skyDome, uid, v3, type Vec3 } from "./common";
+import { MOTE_FRAGMENT, MOTE_PARTICLE, gpuParticleVertex, hookShader } from "./shaders";
 import { KAYKIT_LICENSE, type ScenarioDefinition } from "./types";
 
 const LOOP = 8;
@@ -108,7 +108,7 @@ export const graveyard: ScenarioDefinition = {
             BrioMesh.createSphere("gy_mesh_flame", 1, 8),
             flameMaterial,
             particleMesh("gy_mesh_wisps", 500, 5, v3(0, 0.4, 0), v3(22, 3, 22)),
-            new BrioShader("gy_shd_wisps", { fragment: MOTE_FRAGMENT, vertex: GPU_PARTICLE_VERTEX(MOTE_PARTICLE) }),
+            hookShader("gy_shd_wisps", MOTE_FRAGMENT, gpuParticleVertex(MOTE_PARTICLE)),
             new BrioMaterial("gy_mat_wisps", {
                 shading: "unlit",
                 opacity: 0.999,

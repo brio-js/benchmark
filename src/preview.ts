@@ -1,6 +1,7 @@
-// Development and capture mode: ?preview=<scenario id>&t=<seconds>[&w=1280&h=720][&fine][&clean][&play]
+// Development and capture mode: ?preview=<scenario id>&t=<seconds>[&backend=webgpu][&w=1280&h=720][&fine][&clean][&play]
 // Builds the scenario, steps it to `t` (1/60 s per frame, like the runner) and leaves the frame on screen.
 // `window.__previewReady` turns true once the frame is drawn (used by scripts/capture.mjs).
+import { BACKENDS, backendOf, detectBackends, isBackendId } from "./runner/backends";
 import { ALL } from "./scenarios";
 
 export async function preview(params: URLSearchParams): Promise<void> {
@@ -10,13 +11,20 @@ export async function preview(params: URLSearchParams): Promise<void> {
         app.textContent = `Unknown scenario. Known: ${Object.keys(ALL).join(", ")}`;
         return;
     }
+    // Without a name, the first backend of the cascade that starts, as the engine picks it
+    const asked = params.get("backend");
+    if (asked !== null && !isBackendId(asked)) {
+        app.textContent = `Unknown backend. Known: ${BACKENDS.join(", ")}`;
+        return;
+    }
+    const backend = asked ?? (await detectBackends()).find((b) => b.available)?.id ?? "canvas2d";
     document.body.classList.add("preview");
     const width = Number(params.get("w") ?? 1280);
     const height = Number(params.get("h") ?? 720);
     const stage = document.createElement("div");
     stage.className = "stage";
     app.append(stage);
-    const instance = await def.build({ width, height, pixelRatio: 1, container: stage });
+    const instance = await def.build({ width, height, pixelRatio: 1, container: stage, backend });
     const target = Number(params.get("t") ?? 0);
     const dt = 1 / 60;
     // Pre-roll in coarse steps (particles and animations settle), then one exact frame at `target`
@@ -24,15 +32,18 @@ export async function preview(params: URLSearchParams): Promise<void> {
     for (let time = Math.max(-def.warmup, target - 4); time < target; time += coarse) {
         instance.update(time, coarse);
         instance.game.step(coarse);
+        // A slow GPU would otherwise still be drawing these frames when the page says it is ready
+        instance.game.renderBackend?.finish();
     }
     instance.update(target, dt);
     instance.game.step(dt);
+    instance.game.renderBackend?.finish();
     const info = document.createElement("pre");
     info.className = "preview-info";
     const s = instance.game.renderStats;
-    info.textContent = `${def.id} t=${target}s draws=${s.drawCalls3D} tris=${s.triangles3D} drawn=${s.objects3DDrawn} culled=${s.objects3DCulled}`;
+    info.textContent = `${def.id} ${backendOf(instance.game)} t=${target}s draws=${s.drawCalls3D} tris=${s.triangles3D} drawn=${s.objects3DDrawn} culled=${s.objects3DCulled}`;
     if (!params.has("clean")) app.append(info);
-    (window as unknown as { __previewReady: boolean; __previewStats: unknown }).__previewStats = { ...s };
+    (window as unknown as { __previewReady: boolean; __previewStats: unknown }).__previewStats = { ...s, backend: backendOf(instance.game) };
     (window as unknown as { __previewReady: boolean }).__previewReady = true;
     if (params.has("play")) {
         let t = target;
