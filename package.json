@@ -21,6 +21,6 @@
         "vite": "^8.3.6"
     },
     "dependencies": {
-        "@brio-js/core": "0.4.0"
+        "@brio-js/core": "0.4.1"
     }
 }
